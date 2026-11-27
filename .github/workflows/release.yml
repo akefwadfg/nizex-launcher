@@ -1,0 +1,45 @@
+name: Release Nizex Launcher
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  mod:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.12 }
+      - run: cd mod && gradle build
+      - run: mkdir -p out && cp mod/build/libs/nizex-client-1.21.4-1.0.0.jar out/nizex-client-1.21.4.jar
+      - uses: actions/upload-artifact@v4
+        with: { name: client, path: out/nizex-client-1.21.4.jar }
+
+  launcher:
+    needs: mod
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: client, path: client }
+      - run: pip install -r requirements.txt pyinstaller
+      - run: >
+          pyinstaller --noconfirm --clean --windowed --name NizexLauncher --icon nizex.ico
+          --add-data "nizex.ico;." --collect-submodules minecraft_launcher_lib nizex_launcher.py
+      - run: choco install innosetup -y --no-progress
+      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss'
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Nizex Launcher v${{ github.run_number }}
+          make_latest: true
+          files: |
+            Output/NizexLauncherSetup.exe
+            client/nizex-client-1.21.4.jar
