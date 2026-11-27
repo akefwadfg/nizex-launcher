@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.nizex.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["InGameHudMixin", "SimpleOptionAccessor"],
+  "injectors": { "defaultRequire": 1 }
+}

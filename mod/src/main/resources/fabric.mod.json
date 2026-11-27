@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "nizex",
+  "version": "${version}",
+  "name": "Nizex Client",
+  "description": "Nizex Client — встроенные модули и меню на правый Shift.",
+  "authors": ["Nizex"],
+  "environment": "client",
+  "entrypoints": { "client": ["dev.nizex.client.NizexClient"] },
+  "mixins": ["nizex.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
