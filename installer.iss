@@ -1,5 +1,7 @@
 #define MyAppName "Nizex Launcher"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppExe "NizexLauncher.exe"
 
 [Setup]
@@ -40,3 +42,5 @@ Name: "{autodesktop}\Nizex Launcher"; Filename: "{app}\{#MyAppExe}"; Tasks: desk
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+; после тихого обновления из самого лаунчера — запускаем его снова
+Filename: "{app}\{#MyAppExe}"; Flags: nowait runasoriginaluser skipifnotsilent

@@ -5,7 +5,7 @@ Nizex Minecraft Launcher
 Установка:  pip install PyQt6 minecraft-launcher-lib
 Запуск:     python nizex_launcher.py
 """
-import urllib.request, urllib.parse, time
+import urllib.request, urllib.parse, time, tempfile
 import sys, os, json, uuid, hashlib, random, math, shutil, subprocess, shlex, re, secrets, copy
 from pathlib import Path
 from datetime import date
@@ -30,7 +30,10 @@ CLIENT_JAR = CLIENT_DIR / "nizex-client.jar"
 # Встроенный клиент: положи nizex-client-1.21.4.jar рядом с лаунчером (или в подпапку client/) —
 # лаунчер сам подхватит его и будет ставить в игру при каждом запуске, ничего добавлять вручную не надо.
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-APP_VERSION = "1.0.0"
+# Обновления: лаунчер проверяет последний релиз в этом репозитории GitHub.
+UPDATE_REPO = "akefwadfg/nizex-launcher"
+APP_BUILD = 0                      # номер сборки: подставляется автоматически при сборке на GitHub
+APP_VERSION = f"1.0.{APP_BUILD}"
 
 
 def resource_path(name):
@@ -253,6 +256,57 @@ class TaskWorker(QThread):
             self.err.emit(str(e) or e.__class__.__name__)
 
 
+class UpdateChecker(QThread):
+    found = pyqtSignal(int, str, str)   # номер сборки, ссылка на установщик, заметки
+    uptodate = pyqtSignal()
+    failed = pyqtSignal(str)
+
+    def run(self):
+        try:
+            req = urllib.request.Request(
+                f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
+                headers={"User-Agent": "NizexLauncher", "Accept": "application/vnd.github+json"})
+            data = json.load(urllib.request.urlopen(req, timeout=15))
+            m = re.search(r"(\d+)", str(data.get("tag_name", "")))
+            build = int(m.group(1)) if m else 0
+            url = next((a["browser_download_url"] for a in data.get("assets", [])
+                        if a.get("name", "").lower() == "nizexlaunchersetup.exe"), "")
+            if build > APP_BUILD and url:
+                self.found.emit(build, url, data.get("body") or "")
+            else:
+                self.uptodate.emit()
+        except Exception as e:
+            self.failed.emit(str(e) or e.__class__.__name__)
+
+
+class UpdateDownloader(QThread):
+    prog = pyqtSignal(int, int)
+    done = pyqtSignal(str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, url):
+        super().__init__()
+        self.url = url
+
+    def run(self):
+        try:
+            dest = Path(tempfile.gettempdir()) / "NizexLauncherSetup.exe"
+            req = urllib.request.Request(self.url, headers={"User-Agent": "NizexLauncher"})
+            with urllib.request.urlopen(req, timeout=30) as r, open(dest, "wb") as f:
+                total = int(r.headers.get("Content-Length") or 0)
+                got = 0
+                while True:
+                    chunk = r.read(262144)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    got += len(chunk)
+                    self.prog.emit(got, total)
+            self.done.emit(str(dest))
+        except Exception as e:
+            self.failed.emit(str(e) or e.__class__.__name__)
+
+
 class MsDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
@@ -460,7 +514,7 @@ def client_jar_for(mcv, repo=""):
                     target.write_bytes(data)
             except Exception:
                 pass
-    for d in [CLIENT_DIR] + BUNDLED_DIRS:
+    for d in BUNDLED_DIRS + [CLIENT_DIR]:
         try:
             for j in sorted(d.glob(f"nizex-client-{mcv}*.jar")):
                 if "sources" not in j.name and "dev" not in j.name:
@@ -1178,16 +1232,20 @@ class SettingsPage(QWidget):
 class AboutPage(QWidget):
     def __init__(self, win):
         super().__init__()
+        self.win = win
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 0, 24, 24)
         root.addWidget(page_title("О лаунчере"))
         f, lay = card()
-        t = QLabel("Nizex Minecraft Launcher 1.0\n\n"
+        t = QLabel(f"Nizex Minecraft Launcher {APP_VERSION}\n\n"
                    f"Данные лаунчера: {BASE}\n"
                    "Моды каждой версии: instances/<версия>/mods\n\n"
                    "Аккаунты: Microsoft или локальный логин + пароль (для серверов с офлайн-режимом).")
         t.setWordWrap(True)
         lay.addWidget(t)
+        upd = QPushButton("🔄 Проверить обновления")
+        upd.clicked.connect(lambda: self.win.check_update(manual=True))
+        lay.addWidget(upd)
         root.addWidget(f)
         root.addStretch(1)
 
@@ -1467,6 +1525,53 @@ class Window(QWidget):
         self.worker.err.connect(self.launch_failed)
         self.worker.start()
 
+    # ───── обновление лаунчера ─────
+    def check_update(self, manual=False):
+        if getattr(self, "_upd_busy", False):
+            return
+        if not manual and not getattr(sys, "frozen", False):
+            return   # из исходников не обновляемся, только в установленной версии
+        self._upd_busy = True
+        self.upd = UpdateChecker()
+        self.upd.found.connect(self._update_found)
+        self.upd.uptodate.connect(lambda: self._update_end(("Установлена последняя версия: " + APP_VERSION) if manual else None))
+        self.upd.failed.connect(lambda e: self._update_end(("Не удалось проверить обновления: " + e) if manual else None))
+        self.upd.start()
+
+    def _update_end(self, msg=None):
+        self._upd_busy = False
+        if msg:
+            QMessageBox.information(self, "Обновления", msg)
+
+    def _update_found(self, build, url, notes):
+        self._upd_busy = False
+        if not getattr(sys, "frozen", False):
+            QMessageBox.information(self, "Обновления", f"Доступна версия 1.0.{build}. Автообновление работает в установленном лаунчере.")
+            return
+        text = f"Доступно обновление до версии 1.0.{build} (у вас {APP_VERSION}).\n\nУстановить сейчас? Лаунчер перезапустится сам."
+        if notes.strip():
+            text += "\n\nЧто нового:\n" + notes.strip()[:600]
+        if QMessageBox.question(self, "Обновление Nizex Launcher", text) != QMessageBox.StandardButton.Yes:
+            return
+        self.home.status.setText("Скачиваем обновление...")
+        self.home.status.show()
+        self.home.bar.show()
+        self.updl = UpdateDownloader(url)
+        self.updl.prog.connect(lambda v, m: (self.home.bar.setMaximum(m or 0), self.home.bar.setValue(v)))
+        self.updl.done.connect(self._update_install)
+        self.updl.failed.connect(lambda e: self.home.status.setText("Не удалось скачать обновление: " + e))
+        self.updl.start()
+
+    def _update_install(self, path):
+        try:
+            flags = (0x00000008 | 0x00000200) if os.name == "nt" else 0   # DETACHED_PROCESS | NEW_PROCESS_GROUP
+            subprocess.Popen([path, "/SILENT", "/SP-", "/CLOSEAPPLICATIONS", "/NORESTART"],
+                             creationflags=flags, close_fds=True)
+        except Exception as e:
+            QMessageBox.warning(self, "Обновление", "Не удалось запустить установщик: " + str(e))
+            return
+        QApplication.instance().quit()
+
     def launched(self, _):
         self.cfg.save()  # обновлённый refresh-токен
         self.home.play.setEnabled(True)
@@ -1498,6 +1603,7 @@ def main():
         app.setWindowIcon(QIcon(str(ico)))
     w = Window()
     w.show()
+    QTimer.singleShot(2500, w.check_update)
     sys.exit(app.exec())
 
 
