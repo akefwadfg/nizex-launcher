@@ -29,12 +29,18 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v4
         with: { name: client, path: client }
+      - name: Stamp build number
+        shell: python
+        run: |
+          import pathlib
+          p = pathlib.Path("nizex_launcher.py")
+          p.write_text(p.read_text(encoding="utf-8").replace("APP_BUILD = 0", "APP_BUILD = ${{ github.run_number }}"), encoding="utf-8")
       - run: pip install -r requirements.txt pyinstaller
       - run: >
           pyinstaller --noconfirm --clean --windowed --name NizexLauncher --icon nizex.ico
           --add-data "nizex.ico;." --collect-submodules minecraft_launcher_lib nizex_launcher.py
       - run: choco install innosetup -y --no-progress
-      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss'
+      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=1.0.${{ github.run_number }} installer.iss'
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
